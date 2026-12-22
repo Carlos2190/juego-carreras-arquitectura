@@ -1,0 +1,9 @@
+/target/
+vista_web/build/
+# Originales de Sketchfab: el juego usa los de mobile/assets/models (modelo_3d/preparar.py)
+/porsche_911_gt3.glb
+/mitsubishi_asx.glb
+/video_4k/cuadros_*/
+/video_4k/*.log
+/video_carrera_4k/cuadros_*/
+/video_carrera_4k/*.log

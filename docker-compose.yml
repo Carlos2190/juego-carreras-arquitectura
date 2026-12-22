@@ -1,0 +1,30 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      # Credenciales solo para desarrollo local; la base no se expone fuera de Docker.
+      POSTGRES_USER: carrera
+      POSTGRES_PASSWORD: carrera
+      POSTGRES_DB: carrera
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      # -h evita dar por lista la base durante su inicialización, que solo escucha por socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "carrera"]
+      interval: 2s
+      retries: 30
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: postgres://carrera:carrera@db/carrera
+    ports:
+      - "${API_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db:

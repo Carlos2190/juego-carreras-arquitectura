@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gran Carrera: arquitectura de la solución</title>
+<style>
+  :root { --ink:#14181f; --soft:#566070; --line:#d5dae2; --panel:#f3f5f8; --mark:#c93a00; }
+  * { box-sizing:border-box; }
+  body { margin:0; color:var(--ink); background:#fff; font:18px/1.5 "Segoe UI",system-ui,sans-serif; }
+  section { max-width:1120px; margin:0 auto; padding:56px 28px; border-bottom:1px solid var(--line); }
+  h1 { font-size:46px; line-height:1.1; margin:0 0 14px; }
+  h2 { font-size:32px; line-height:1.2; margin:0 0 12px; }
+  h3 { font-size:20px; margin:28px 0 6px; }
+  p { max-width:46em; margin:0 0 16px; }
+  .lead { font-size:22px; color:var(--soft); }
+  figure { margin:26px 0 0; }
+  figcaption { color:var(--soft); font-size:16px; margin-top:10px; }
+  svg { display:block; width:100%; height:auto; font-family:inherit; }
+  .scroll { overflow-x:auto; }
+  .scroll svg { min-width:760px; }
+  table { width:100%; border-collapse:collapse; margin-top:18px; }
+  th,td { text-align:left; vertical-align:top; padding:11px 14px 11px 0; border-bottom:1px solid var(--line); }
+  th { font-size:15px; color:var(--soft); }
+  code { font:0.88em Consolas,monospace; background:var(--panel); padding:1px 5px; border-radius:4px; }
+  pre { background:var(--panel); padding:18px; border-radius:8px; overflow-x:auto; font:16px/1.5 Consolas,monospace; }
+  pre code { background:none; padding:0; font:inherit; }
+  b.key { color:var(--mark); }
+  nav a { color:var(--mark); margin-right:18px; display:inline-block; }
+  @media print { section { break-inside:avoid; border:0; padding:24px 0; } }
+</style>
+</head>
+<body>
+
+<section>
+  <h1>Gran Carrera: arquitectura de la solución</h1>
+  <p class="lead">Un juego de tiempos de vuelta que funciona sin internet y envía los resultados cuando vuelve la conexión.</p>
+  <p>Son dos programas: una <b>app en Flutter</b>, que guarda todo primero en el dispositivo, y una <b>API en Rust con 3 capas</b>, que valida las vueltas y calcula la clasificación oficial.</p>
+  <nav><a href="#general">Vista general</a><a href="#capas">Las 3 capas</a><a href="#contrato">El contrato</a><a href="#offline">Sin conexión</a><a href="#bcm">Borde, Control, Modelo</a><a href="#duplicados">Sin duplicados</a><a href="#api">API y reglas</a><a href="#decisiones">Decisiones</a><a href="#pruebas">Pruebas</a></nav>
+</section>
+
+<section id="general">
+  <h2>Vista general: cada lado puede trabajar solo</h2>
+  <p>La interfaz nunca espera a la red. Lee y escribe en SQLite; solo la sincronización habla con el servidor.</p>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 1060 370" role="img" aria-label="La app guarda en SQLite y sincroniza por HTTP con la API de tres capas, que guarda en PostgreSQL">
+      <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#14181f"/></marker></defs>
+      <g fill="none" stroke="#9aa4b3" stroke-width="1.5"><rect x="10" y="40" width="440" height="310" rx="10"/><rect x="610" y="40" width="440" height="310" rx="10"/></g>
+      <g font-size="17" font-weight="600" fill="#14181f"><text x="10" y="26">App (Flutter)</text><text x="610" y="26">Servidor (Docker Compose)</text></g>
+      <g fill="#f3f5f8" stroke="#14181f" stroke-width="1.5">
+        <rect x="40" y="64" width="380" height="58" rx="6"/><rect x="40" y="156" width="380" height="58" rx="6"/>
+        <rect x="40" y="258" width="170" height="68" rx="6"/><rect x="250" y="258" width="170" height="68" rx="6"/>
+        <rect x="640" y="64" width="250" height="58" rx="6"/><rect x="640" y="156" width="250" height="58" rx="6"/><rect x="640" y="258" width="250" height="68" rx="6"/>
+        <rect x="930" y="258" width="105" height="68" rx="6"/>
+      </g>
+      <g font-size="16" text-anchor="middle" fill="#14181f">
+        <text x="230" y="89" font-weight="600">ui</text><text x="230" y="110" font-size="14">pantallas, pista y controles</text>
+        <text x="230" y="181" font-weight="600">logic</text><text x="230" y="202" font-size="14">carrera, clasificación y sincronización</text>
+        <text x="125" y="288" font-weight="600">data: LocalStore</text><text x="125" y="310" font-size="14">SQLite</text>
+        <text x="335" y="288" font-weight="600">data: ApiClient</text><text x="335" y="310" font-size="14">HTTP</text>
+        <text x="765" y="89" font-weight="600">presentation</text><text x="765" y="110" font-size="14">HTTP y JSON (axum)</text>
+        <text x="765" y="181" font-weight="600">business</text><text x="765" y="202" font-size="14">reglas, puntos y clasificación</text>
+        <text x="765" y="288" font-weight="600">persistence</text><text x="765" y="310" font-size="14">SQL (sqlx)</text>
+        <text x="982" y="288" font-weight="600">Postgre-</text><text x="982" y="308" font-weight="600">SQL</text>
+      </g>
+      <g stroke="#14181f" stroke-width="1.8" fill="none" marker-end="url(#a)">
+        <path d="M230 122V154"/><path d="M125 214V256"/><path d="M335 214V256"/><path d="M765 122V154"/><path d="M765 258V216"/><path d="M890 292H928"/>
+        <path d="M420 292H530V93H638"/>
+      </g>
+      <g font-size="14" fill="#14181f"><text x="540" y="180">JSON por</text><text x="540" y="198">HTTP</text><text x="775" y="242">implementa</text><text x="775" y="143">usa</text></g>
+    </svg></div>
+    <figcaption>Las flechas indican quién depende de quién. En el servidor, las dos flechas apuntan hacia <b>business</b>.</figcaption>
+  </figure>
+</section>
+
+<section id="capas">
+  <h2>Las 3 capas: el negocio no depende de nadie</h2>
+  <p>Cada capa tiene un solo motivo para cambiar. Si se cambia PostgreSQL por otra base, solo se toca <code>persistence</code>. Si cambia el JSON, solo <code>presentation</code>.</p>
+  <table>
+    <tr><th>Capa</th><th>Qué hace</th><th>Qué no conoce</th><th>Archivo</th></tr>
+    <tr><td><b>presentation</b></td><td>Traduce entre HTTP/JSON y el negocio. Convierte errores en códigos HTTP.</td><td>Reglas de la carrera ni SQL</td><td><code>presentation/mod.rs</code></td></tr>
+    <tr><td><b class="key">business</b></td><td>Valida vueltas, ordena la clasificación, reparte puntos. Define qué necesita guardar.</td><td>HTTP ni SQL</td><td><code>business/service.rs</code></td></tr>
+    <tr><td><b>persistence</b></td><td>Guarda y lee en PostgreSQL. No decide nada.</td><td>Reglas ni HTTP</td><td><code>persistence/mod.rs</code></td></tr>
+  </table>
+  <p style="margin-top:18px"><code>main.rs</code> crea las tres y las conecta. Es el único lugar que conoce a todas.</p>
+</section>
+
+<section id="contrato">
+  <h2>El contrato: por qué la flecha apunta hacia el negocio</h2>
+  <p>En unas 3 capas clásicas, el negocio llama a la base de datos y depende de ella. Aquí es al revés: el negocio declara lo que necesita en un <i>trait</i> y la persistencia lo cumple. Es la <b>inversión de dependencias</b>.</p>
+<pre><code>// business/mod.rs: dice QUÉ necesita (extracto)
+pub trait RaceRepository {
+    fn driver_exists(&amp;self, id: &amp;str) -&gt; ...;
+    fn insert_if_absent(&amp;self, lap: &amp;Lap, received_at: DateTime&lt;Utc&gt;) -&gt; ...;
+    fn laps_by_track(&amp;self, track_id: &amp;str) -&gt; ...;
+}
+
+// persistence/mod.rs: dice CÓMO se hace
+impl RaceRepository for PgRaceRepository { ... }
+
+// main.rs: los une
+let repo = PgRaceRepository::connect(&amp;url).await?;
+let app  = presentation::router(RaceService::new(repo));</code></pre>
+  <p>La ventaja se ve en las pruebas: usan un repositorio en memoria y corren <b>sin PostgreSQL</b>.</p>
+</section>
+
+<section id="offline">
+  <h2>Sin conexión: la vuelta se guarda antes de enviarse</h2>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 1060 250" role="img" aria-label="Una vuelta se guarda como pendiente, se envía en lote y termina como sincronizada o rechazada; si falla la red sigue pendiente">
+      <g fill="#f3f5f8" stroke="#14181f" stroke-width="1.5">
+        <rect x="10" y="80" width="170" height="70" rx="6"/><rect x="290" y="80" width="170" height="70" rx="6" stroke="#c93a00" stroke-width="2.5"/>
+        <rect x="600" y="80" width="170" height="70" rx="6"/><rect x="880" y="20" width="170" height="70" rx="6"/><rect x="880" y="140" width="170" height="70" rx="6"/>
+      </g>
+      <g font-size="16" text-anchor="middle" fill="#14181f">
+        <text x="95" y="110" font-weight="600">Llegas a la meta</text><text x="95" y="132" font-size="14">la app crea un UUID</text>
+        <text x="375" y="110" font-weight="600">pending</text><text x="375" y="132" font-size="14">guardada en SQLite</text>
+        <text x="685" y="110" font-weight="600">Servidor valida</text><text x="685" y="132" font-size="14">vuelta por vuelta</text>
+        <text x="965" y="50" font-weight="600">synced</text><text x="965" y="72" font-size="14">aceptada o ya existía</text>
+        <text x="965" y="170" font-weight="600">rejected</text><text x="965" y="192" font-size="14">con su motivo</text>
+      </g>
+      <g stroke="#14181f" stroke-width="1.8" fill="none" marker-end="url(#a)">
+        <path d="M180 115H288"/><path d="M460 115H598"/><path d="M770 105L878 60"/><path d="M770 125L878 170"/><path d="M685 150V215H375V152" stroke-dasharray="6 5"/>
+      </g>
+      <g font-size="14" fill="#14181f" text-anchor="middle"><text x="234" y="104">al instante</text><text x="529" y="86">botón Sincronizar</text><text x="529" y="104">hasta 500</text><text x="530" y="237">falla la red: sigue pendiente y se reintenta</text></g>
+    </svg></div>
+    <figcaption>Una vuelta nunca se pierde por falta de red: solo deja de estar pendiente cuando el servidor responde por ella.</figcaption>
+  </figure>
+  <h3>Quién decide si se sincroniza: la capa de negocio</h3>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 1060 230" role="img" aria-label="La app envía vueltas y fecha a presentation, que las pasa a business; business decide y usa persistence para consultar y guardar">
+      <g fill="#f3f5f8" stroke="#14181f" stroke-width="1.5">
+        <rect x="10" y="60" width="120" height="120" rx="6"/><rect x="260" y="60" width="150" height="120" rx="6"/>
+        <rect x="540" y="20" width="240" height="200" rx="6" stroke="#c93a00" stroke-width="2.5"/><rect x="910" y="60" width="140" height="120" rx="6"/>
+      </g>
+      <g font-size="16" text-anchor="middle" fill="#14181f">
+        <text x="70" y="115" font-weight="600">App</text><text x="70" y="137" font-size="14">Sincronizar</text>
+        <text x="335" y="115" font-weight="600">presentation</text><text x="335" y="137" font-size="14">solo traduce</text>
+        <text x="660" y="52" font-weight="600">business decide</text>
+        <text x="980" y="115" font-weight="600">persistence</text><text x="980" y="137" font-size="14">PostgreSQL</text>
+      </g>
+      <g font-size="14" fill="#14181f"><text x="558" y="84">1. ¿El lote trae de 1 a 500 vueltas?</text><text x="558" y="112">2. ¿Cada vuelta cumple las reglas?</text><text x="558" y="140">3. ¿Ya estaba guardada?</text><text x="558" y="168">4. ¿Hay vueltas nuevas después</text><text x="575" y="187">de esa fecha?</text></g>
+      <g stroke="#14181f" stroke-width="1.8" fill="none" marker-end="url(#a)">
+        <path d="M130 95H258"/><path d="M410 95H538"/><path d="M780 95H908"/><path d="M260 150H132"/><path d="M540 150H412"/><path d="M910 150H782"/>
+      </g>
+      <g font-size="14" text-anchor="middle" fill="#14181f"><text x="194" y="84">vueltas y fecha</text><text x="474" y="84">vueltas y fecha</text><text x="844" y="84">consulta, guarda</text><text x="194" y="172">JSON</text><text x="474" y="172">decisión</text><text x="844" y="172">datos</text></g>
+    </svg></div>
+    <figcaption>Recorrido al sincronizar. La API recibe <code>updated_after</code> y se lo pasa a <code>RaceService</code>. Si no hay nada nuevo desde esa fecha, el negocio lo dice y no se envía la tabla.</figcaption>
+  </figure>
+  <h3>Después de enviar, la app descarga la clasificación</h3>
+  <p>Manda la última hora <b>del servidor</b> que conoce. Si no hay vueltas nuevas, el servidor contesta <code>"changed": false</code> y no reenvía la tabla. La clasificación y esa hora se guardan en una misma transacción. Las vueltas propias que aún no son oficiales se muestran como provisionales.</p>
+</section>
+
+<section id="bcm">
+  <h2>Borde, Control y Modelo en la sincronización</h2>
+  <p>El <b>Borde</b> habla con el exterior, el <b>Control</b> coordina y decide, y el <b>Modelo</b> guarda los datos. La regla: el Borde nunca llama directo al Modelo; siempre pasa por el Control.</p>
+  <figure>
+    <div class="scroll"><svg viewBox="0 0 1250 1368" role="img" aria-label="Diagrama de secuencia de la sincronización con cada participante marcado como Borde, Control o Modelo"><path d="M60 92V1354" stroke="#9aa4b3" stroke-width="1.2" stroke-dasharray="3 4"/>
+<rect x="0" y="38" width="120" height="54" rx="6" fill="#fff" stroke="#14181f" stroke-width="1.8"/>
+<text x="60" y="61" font-size="14" font-weight="600" text-anchor="middle" fill="#14181f">Usuario</text><text x="60" y="81" font-size="13" text-anchor="middle" fill="#14181f">«Actor»</text>
+<path d="M200 92V1354" stroke="#9aa4b3" stroke-width="1.2" stroke-dasharray="3 4"/>
+<rect x="140" y="38" width="120" height="54" rx="6" fill="#e3eefc" stroke="#1f5fae" stroke-width="1.8"/>
+<text x="200" y="61" font-size="14" font-weight="600" text-anchor="middle" fill="#14181f">HomePage</text><text x="200" y="81" font-size="13" text-anchor="middle" fill="#1f5fae">«Borde»</text>
+<path d="M340 92V1354" stroke="#9aa4b3" stroke-width="1.2" stroke-dasharray="3 4"/>
+<rect x="280" y="38" width="120" height="54" rx="6" fill="#fdeadf" stroke="#c93a00" stroke-width="1.8"/>
+<text x="340" y="61" font-size="14" font-weight="600" text-anchor="middle" fill="#14181f">RaceController</text><text x="340" y="81" font-size="13" text-anchor="middle" fill="#c93a00">«Control»</text>
+<path d="M480 92V1354" stroke="#9aa4b3" stroke-width="1.2" stroke-dasharray="3 4"/>
+<rect x="420" y="38" width="120" height="54" rx="6" fill="#fdeadf" stroke="#c93a00" stroke-width="1.8"/>
+<text x="480" y="61" font-size="14" font-weight="600" text-anchor="middle" fill="#14181f">SyncService</text><text x="480" y="81" font-size="13" text-anchor="middle" fill="#c93a00">«Control»</text>
+<path d="M620 92V1354" stroke="#9aa4b3" stroke-width="1.2" stroke-dasharray="3 4"/>
+<rect x="560" y="38" width="120" height="54" rx="6" fill="#e2f3e8" stroke="#1f7a45" stroke-width="1.8"/>
+<text x="620" y="61" font-size="14" font-weight="600" text-anchor="middle" fill="#14181f">LocalStore</text><text x="620" y="81" font-size="13" text-anchor="middle" fill="#1f7a45">«Modelo»</text>
+<path d="M760 92V1354" stroke="#9aa4b3" stroke-width="1.2" stroke-dasharray="3 4"/>
+<rect x="700" y="38" width="120" height="54" rx="6" fill="#e3eefc" stroke="#1f5fae" stroke-width="1.8"/>
+<text x="760" y="61" font-size="14" font-weight="600" text-anchor="middle" fill="#14181f">ApiClient</text><text x="760" y="81" font-size="13" text-anchor="middle" fill="#1f5fae">«Borde»</text>
+<path d="M900 92V1354" stroke="#9aa4b3" stroke-width="1.2" stroke-dasharray="3 4"/>
+<rect x="840" y="38" width="120" height="54" rx="6" fill="#e3eefc" stroke="#1f5fae" stroke-width="1.8"/>
+<text x="900" y="61" font-size="14" font-weight="600" text-anchor="middle" fill="#14181f">presentation</text><text x="900" y="81" font-size="13" text-anchor="middle" fill="#1f5fae">«Borde»</text>
+<path d="M1040 92V1354" stroke="#9aa4b3" stroke-width="1.2" stroke-dasharray="3 4"/>
+<rect x="980" y="38" width="120" height="54" rx="6" fill="#fdeadf" stroke="#c93a00" stroke-width="1.8"/>
+<text x="1040" y="61" font-size="14" font-weight="600" text-anchor="middle" fill="#14181f">RaceService</text><text x="1040" y="81" font-size="13" text-anchor="middle" fill="#c93a00">«Control»</text>
+<path d="M1180 92V1354" stroke="#9aa4b3" stroke-width="1.2" stroke-dasharray="3 4"/>
+<rect x="1120" y="38" width="120" height="54" rx="6" fill="#e2f3e8" stroke="#1f7a45" stroke-width="1.8"/>
+<text x="1180" y="61" font-size="14" font-weight="600" text-anchor="middle" fill="#14181f">RaceRepository</text><text x="1180" y="81" font-size="13" text-anchor="middle" fill="#1f7a45">«Modelo»</text>
+<text x="140" y="22" font-size="15" font-weight="600" fill="#14181f">App (Flutter)</text><text x="840" y="22" font-size="15" font-weight="600" fill="#14181f">Servidor (Rust)</text><path d="M830.0 8V1354" stroke="#14181f" stroke-width="1" stroke-dasharray="10 6" opacity=".45"/>
+<path d="M65 146H194" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="89" y="127" width="82" height="15" fill="#fff"/>
+<text x="130.0" y="139" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">Sincronizar</text>
+<path d="M205 180H334" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="246" y="161" width="48" height="15" fill="#fff"/>
+<text x="270.0" y="173" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">sync()</text>
+<path d="M345 214H474" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="386" y="195" width="48" height="15" fill="#fff"/>
+<text x="410.0" y="207" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">sync()</text>
+<rect x="418" y="228" width="824" height="496.20000000000005" fill="none" stroke="#6b7685" stroke-width="1.3" rx="4"/>
+<text x="426" y="244" font-size="13" text-anchor="start" font-weight="600" fill="#566070">Repetir mientras haya vueltas pendientes (lotes de hasta 500)</text>
+<path d="M485 280H614" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="492" y="261" width="115" height="15" fill="#fff"/>
+<text x="550.0" y="273" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">pendingLaps(500)</text>
+<path d="M615 314H486" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="6 4"/>
+<rect x="523" y="295" width="55" height="15" fill="#fff"/>
+<text x="550.0" y="307" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">vueltas</text>
+<path d="M485 348H754" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="556" y="329" width="129" height="15" fill="#fff"/>
+<text x="620.0" y="341" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">sendBatch(vueltas)</text>
+<path d="M765 382H894" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="772" y="363" width="115" height="15" fill="#fff"/>
+<text x="830.0" y="375" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">POST /sync/batch</text>
+<path d="M905 416H1034" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="919" y="397" width="102" height="15" fill="#fff"/>
+<text x="970.0" y="409" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">register_batch</text>
+<rect x="984" y="430" width="252" height="146" fill="none" stroke="#6b7685" stroke-width="1.3" rx="4"/>
+<text x="992" y="446" font-size="13" text-anchor="start" font-weight="600" fill="#566070">Repetir por cada vuelta</text>
+<path d="M1045 482H1174" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="1036" y="463" width="149" height="15" fill="#fff"/>
+<text x="1110.0" y="475" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">driver / track_exists</text>
+<path d="M1045 516H1174" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="1052" y="497" width="115" height="15" fill="#fff"/>
+<text x="1110.0" y="509" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">insert_if_absent</text>
+<path d="M1175 550H1046" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="6 4"/>
+<rect x="1052" y="531" width="115" height="15" fill="#fff"/>
+<text x="1110.0" y="543" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">nueva o repetida</text>
+<path d="M1035 598H906" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="6 4"/>
+<rect x="932" y="579" width="75" height="15" fill="#fff"/>
+<text x="970.0" y="591" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">resultados</text>
+<path d="M895 632H766" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="6 4"/>
+<rect x="729" y="613" width="202" height="15" fill="#fff"/>
+<text x="830.0" y="625" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">JSON, un resultado por vuelta</text>
+<path d="M755 666H486" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="6 4"/>
+<rect x="582" y="647" width="75" height="15" fill="#fff"/>
+<text x="620.0" y="659" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">resultados</text>
+<path d="M485 700H614" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="506" y="681" width="88" height="15" fill="#fff"/>
+<text x="550.0" y="693" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">applyResults</text>
+<rect x="418" y="740" width="824" height="452" fill="none" stroke="#6b7685" stroke-width="1.3" rx="4"/>
+<text x="426" y="756" font-size="13" text-anchor="start" font-weight="600" fill="#566070">Repetir por cada circuito</text>
+<path d="M485 792H614" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="516" y="773" width="68" height="15" fill="#fff"/>
+<text x="550.0" y="785" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">syncState</text>
+<path d="M615 826H486" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="6 4"/>
+<rect x="506" y="807" width="88" height="15" fill="#fff"/>
+<text x="550.0" y="819" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">última fecha</text>
+<path d="M485 860H754" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="522" y="841" width="196" height="15" fill="#fff"/>
+<text x="620.0" y="853" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">leaderboard(circuito, fecha)</text>
+<path d="M765 894H894" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="772" y="875" width="115" height="15" fill="#fff"/>
+<text x="830.0" y="887" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">GET /leaderboard</text>
+<path d="M905 928H1034" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="906" y="909" width="129" height="15" fill="#fff"/>
+<text x="970.0" y="921" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">leaderboard(fecha)</text>
+<path d="M1045 962H1174" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="1036" y="943" width="149" height="15" fill="#fff"/>
+<text x="1110.0" y="955" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">has_laps_after(fecha)</text>
+<path d="M1175 996H1046" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="6 4"/>
+<rect x="1083" y="977" width="55" height="15" fill="#fff"/>
+<text x="1110.0" y="989" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">sí o no</text>
+<path d="M1045 1030H1174" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="1036" y="1011" width="149" height="15" fill="#fff"/>
+<text x="1110.0" y="1023" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">si hay: laps_by_track</text>
+<path d="M1035 1064H906" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="6 4"/>
+<rect x="902" y="1045" width="135" height="15" fill="#fff"/>
+<text x="970.0" y="1057" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">tabla o sin cambios</text>
+<path d="M895 1098H766" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="6 4"/>
+<rect x="813" y="1079" width="35" height="15" fill="#fff"/>
+<text x="830.0" y="1091" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">JSON</text>
+<path d="M755 1132H486" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="6 4"/>
+<rect x="572" y="1113" width="95" height="15" fill="#fff"/>
+<text x="620.0" y="1125" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">clasificación</text>
+<path d="M485 1166H614" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="496" y="1147" width="108" height="15" fill="#fff"/>
+<text x="550.0" y="1159" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">saveLeaderboard</text>
+<path d="M475 1226H346" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="6 4"/>
+<rect x="383" y="1207" width="55" height="15" fill="#fff"/>
+<text x="410.0" y="1219" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">terminó</text>
+<path d="M345 1260H614" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)"/>
+<rect x="399" y="1241" width="162" height="15" fill="#fff"/>
+<text x="480.0" y="1253" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">load(): lee lo guardado</text>
+<path d="M335 1294H206" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="6 4"/>
+<rect x="243" y="1275" width="55" height="15" fill="#fff"/>
+<text x="270.0" y="1287" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">mensaje</text>
+<path d="M195 1328H66" stroke="#14181f" stroke-width="1.6" fill="none" marker-end="url(#a)" stroke-dasharray="6 4"/>
+<rect x="42" y="1309" width="176" height="15" fill="#fff"/>
+<text x="130.0" y="1321" font-size="13" text-anchor="middle" font-weight="400" fill="#14181f">&quot;Sincronización completa&quot;</text></svg></div>
+    <figcaption>Línea continua: llamada. Línea punteada: respuesta. Si la red falla, <code>ApiClient</code> lanza un error, <code>RaceController</code> devuelve el aviso y las vueltas siguen pendientes.</figcaption>
+  </figure>
+  <h3>Validación</h3>
+  <table>
+    <tr><th>Regla</th><th>Qué se ve en el código</th><th>Resultado</th></tr>
+    <tr><td>El usuario solo habla con el Borde</td><td>Pulsa el botón de <code>HomePage</code></td><td>Cumple</td></tr>
+    <tr><td>El Borde no llama al Modelo</td><td><code>HomePage</code> no usa <code>LocalStore</code>; <code>presentation</code> no llama al repositorio</td><td>Cumple</td></tr>
+    <tr><td>El Control coordina</td><td><code>SyncService</code> ordena los pasos en la app; <code>RaceService</code> aplica las reglas en el servidor</td><td>Cumple</td></tr>
+    <tr><td>El Modelo no llama al Borde</td><td><code>LocalStore</code> y <code>PgRaceRepository</code> solo responden a quien los llama</td><td>Cumple</td></tr>
+    <tr><td>El Borde no lleva el proceso</td><td><code>presentation</code> entrega el lote completo y <code>RaceService</code> lo recorre y decide</td><td>Cumple</td></tr>
+  </table>
+</section>
+
+<section id="duplicados">
+  <h2>Sin duplicados: reenviar siempre es seguro</h2>
+  <p>El caso difícil es este: el servidor guarda la vuelta, pero la red se corta antes de la respuesta. La app no sabe si llegó, así que la reenvía.</p>
+  <table>
+    <tr><th>Qué llega</th><th>Qué hace el servidor</th><th><code>POST /laps</code></th><th>En un lote</th></tr>
+    <tr><td>Un <code>id</code> nuevo</td><td>La guarda</td><td>201</td><td><code>accepted</code></td></tr>
+    <tr><td>El mismo <code>id</code> con los mismos datos</td><td>No la duplica</td><td>200</td><td><code>duplicate</code></td></tr>
+    <tr><td>El mismo <code>id</code> con otros datos</td><td>Avisa del conflicto</td><td>409</td><td><code>rejected</code></td></tr>
+    <tr><td>Datos que rompen una regla</td><td>La rechaza</td><td>422</td><td><code>rejected</code></td></tr>
+  </table>
+  <p style="margin-top:18px">El <code>id</code> lo crea la app y es la <b>clave de idempotencia</b>. En la base es la clave primaria y se inserta con <code>ON CONFLICT DO NOTHING</code>: si dos envíos iguales llegan a la vez, PostgreSQL decide cuál entra.</p>
+</section>
+
+<section id="api">
+  <h2>API y reglas del negocio</h2>
+  <table>
+    <tr><th>Ruta</th><th>Para qué</th></tr>
+    <tr><td><code>POST /laps</code></td><td>Registrar una vuelta</td></tr>
+    <tr><td><code>POST /sync/batch</code></td><td>Enviar de 1 a 500 vueltas. Una inválida no cancela las demás.</td></tr>
+    <tr><td><code>GET /leaderboard</code></td><td>Clasificación de un circuito, solo si cambió desde <code>updated_after</code></td></tr>
+  </table>
+  <h3>Reglas, todas en <code>business/service.rs</code></h3>
+  <ul>
+    <li>Una vuelta debe durar más de 40 000 ms.</li>
+    <li>El piloto y el circuito deben existir en el catálogo.</li>
+    <li>Cuenta solo la mejor vuelta de cada piloto. Los empates van a la más antigua y luego al menor <code>id</code>.</li>
+    <li>Puntos: 25, 18, 15, 12, 10, 8, 6, 4, 2 y 1. Desde el puesto 11, cero.</li>
+  </ul>
+</section>
+
+<section id="decisiones">
+  <h2>Decisiones y lo que cuesta cada una</h2>
+  <table>
+    <tr><th>Decisión</th><th>Por qué</th><th>Qué se paga</th></tr>
+    <tr><td><b>3 capas con el contrato en el negocio</b></td><td>Las reglas se prueban sin base ni servidor</td><td>Más archivos y un trait que mantener</td></tr>
+    <tr><td><b>Offline-first con SQLite</b></td><td>Se juega sin internet y la pantalla nunca espera</td><td>Los datos pueden estar atrasados hasta sincronizar</td></tr>
+    <tr><td><b>El <code>id</code> lo crea la app</b></td><td>Reintentar no duplica</td><td>El servidor debe comparar los datos si el <code>id</code> se repite</td></tr>
+    <tr><td><b>Hora del servidor, menos 5 s</b></td><td>No depende del reloj del celular ni pierde vueltas que llegan durante la consulta</td><td>A veces descarga la tabla de nuevo sin que haya cambiado</td></tr>
+    <tr><td><b>Clasificación completa en cada cambio</b></td><td>Una vuelta puede mover la posición y los puntos de todos</td><td>Más datos que enviar solo las filas nuevas</td></tr>
+    <tr><td><b>La clasificación se calcula en Rust, no en SQL</b></td><td>La regla vive en el negocio</td><td>Lee todas las vueltas del circuito. Con cientos de miles habría que guardar la mejor de cada piloto.</td></tr>
+  </table>
+</section>
+
+<section id="pruebas">
+  <h2>Cómo se comprueba</h2>
+  <table>
+    <tr><th>Criterio de la tarea</th><th>Cómo se verificó</th></tr>
+    <tr><td>Pruebas del servidor sin PostgreSQL</td><td><code>cargo test</code>: 13 de 13. <code>cargo clippy</code> sin avisos.</td></tr>
+    <tr><td>El negocio no conoce HTTP ni SQL</td><td>No hay ninguna mención de <code>axum</code> ni <code>sqlx</code> en <code>business/</code></td></tr>
+    <tr><td>Enviar dos veces el mismo lote no duplica</td><td>Prueba automática y envío real a la API. Con 10 envíos iguales a la vez, se guardó 1.</td></tr>
+    <tr><td>Correr sin conexión y sincronizar después</td><td>Recorrido real en el navegador: API apagada, vuelta pendiente, API encendida, vuelta sincronizada</td></tr>
+    <tr><td>Pruebas de la app</td><td><code>flutter test</code>: 24 de 24. <code>flutter analyze</code> sin avisos.</td></tr>
+    <tr><td>Éxito, rechazo parcial y fallo de red</td><td><code>mobile/test/sync_test.dart</code>, con un servidor simulado</td></tr>
+  </table>
+  <h3>Fuera de alcance</h3>
+  <p>Autenticación, sincronización en segundo plano, telemetría en tiempo real y publicar la API en la nube. La versión del enlace público guarda las vueltas en cada dispositivo, pero no tiene servidor para sincronizar.</p>
+</section>
+
+</body>
+</html>
